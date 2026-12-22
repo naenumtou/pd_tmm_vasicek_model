@@ -8,3 +8,6 @@ scipy
 matplotlib
 ipykernel
 lifelines
+seaborn
+joblib
+varclushi_opt

@@ -29,24 +29,25 @@ def plot_exclusion(
     """
 
     df_plot = (
-        pd.DataFrame(log, columns = ['Criteria', 'Before', 'After'])
-        .set_index('Criteria')
+        pd.DataFrame(log, columns = ["Criteria", "Before", "After"])
+        .set_index("Criteria")
     )
 
-    colorY = '#ffd500' #Set color theme --> Yellow
-    colorG = '#808080' #Set color theme --> Gray    
-    colors = ['red'] * len(df_plot)
-    colors[0] = colorG
-    colors[-1] = colorY
+    colors = ["#808080"] * len(df_plot) #Set color theme --> Gray for excluded rows
+    colors[0] = "#2e90fa" #Set color theme --> Secondary
+    colors[-1] = "#7f56d9" #Set color theme --> Primary
+    height = df_plot["Before"] - df_plot["After"]
 
-    fig, ax = plt.subplots(figsize = (10, 6))
-    ax.bar(df_plot.index, df_plot["Before"], color = colors)
-    ax.bar(df_plot.index, df_plot["After"], color = 'white')
-    ax.set_yticklabels([f"{int(x):,}" for x in ax.get_yticks()])
+    fig, ax = plt.subplots(figsize = (7, 4), facecolor = "none")
+    ax.set_facecolor("none")
+    bars = ax.bar(df_plot.index, height, bottom = df_plot["After"], color = colors)
+    ax.bar_label(bars, labels = [f"{int(x):,}" for x in height], padding = 2, fontsize = 8)
+    ax.yaxis.set_major_formatter(lambda x, _: f"{int(x):,}")
     ax.set_title("Waterfall exclusion")
-    ax.set_xlabel("Criteria")
-    ax.set_ylabel("Number of observation")
-    ax.tick_params(axis = "x", rotation = 90)
+    ax.set_ylabel("Number of observations")
+    ax.tick_params(axis = "x", rotation = 20)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(False)
     plt.tight_layout()
 
     return plt.show()
@@ -367,6 +368,323 @@ def plot_lifetime(
     axs.set_xlabel("Years")
     axs.set_ylabel("PD")
     axs.legend(frameon = True, facecolor = 'white')
+    plt.tight_layout()
+
+    return plt.show()
+
+# Colour theme of the migration matrix plots
+PRIMARY = "#7f56d9"
+SECONDARY = "#2e90fa"
+GRAY = "#808080"
+
+# Shared chart style
+def _style_axes(
+    fig: plt.Figure,
+    axs: list
+) -> None:
+
+    """
+    Apply the shared chart style.
+
+    Description:
+        Transparent background, no grid and no top or right spines.
+
+    Args:
+        fig (plt.Figure)    : Figure to style.
+        axs (list)          : Axes to style.
+
+    Returns:
+        None: The figure is changed in place.
+    """
+
+    fig.patch.set_alpha(0)
+    for ax in axs:
+        ax.set_facecolor("none")
+        ax.grid(False)
+        ax.spines[["top", "right"]].set_visible(False)
+
+# Plot matrix heatmap
+def plot_matrix_heatmap(
+    matrix: pd.DataFrame,
+    title: str,
+    vmax: float = None
+) -> None:
+
+    """
+    Plot a migration matrix as a heatmap.
+
+    Description:
+        Purple sequential colours, with each cell labelled in percent.
+
+    Args:
+        matrix (pd.DataFrame)   : Matrix of probabilities or absolute differences.
+        title (str)             : Chart title.
+        vmax (float)            : Upper limit of the colour scale (Default: None).
+
+    Returns:
+        Figure: Showing figure from matplotlib.
+    """
+
+    fig, ax = plt.subplots(figsize = (7, 4))
+    sns.heatmap(
+        matrix * 100, annot = True, fmt = ".1f", cmap = "Purples", cbar = False,
+        vmin = 0, vmax = None if vmax is None else vmax * 100,
+        linewidths = 1, annot_kws = {"fontsize": 8}, ax = ax
+    )
+    _style_axes(fig, [ax])
+    ax.set_title(title)
+    ax.set_xlabel("Band at month 12")
+    ax.set_ylabel("Starting band")
+    ax.tick_params(length = 0, rotation = 0)
+    plt.tight_layout()
+
+    return plt.show()
+
+# Plot fitted against raw off-diagonal rates
+def plot_smoothing_fit(
+    raw: pd.DataFrame,
+    fitted: pd.DataFrame,
+    weights: np.ndarray,
+    notch_cap: int,
+    by: str
+) -> None:
+
+    """
+    Plot fitted and raw off-diagonal rates.
+
+    Description:
+        By notch: observation-weighted average rate at each notch distance.
+        By band: total off-diagonal rate of each starting band. Both use
+        only the cells within the notch cap.
+
+    Args:
+        raw (pd.DataFrame)      : Raw TTC matrix (8x8).
+        fitted (pd.DataFrame)   : Smoothed matrix (8x8).
+        weights (np.ndarray)    : Share of observations by starting band.
+        notch_cap (int)         : Largest notch distance used to fit.
+        by (str)                : "notch" or "band".
+
+    Returns:
+        Figure: Showing figure from matplotlib.
+    """
+
+    row, col = np.indices(raw.shape).reshape(2, -1)
+    cells = pd.DataFrame(
+        {
+            "band": row, "distance": col - row, "w": np.asarray(weights)[row],
+            "raw": raw.to_numpy().ravel(), "fitted": fitted.to_numpy().ravel()
+        }
+    )
+    cells["notch"] = cells["distance"].abs()
+    cells = cells[cells["notch"].between(1, notch_cap)]
+
+    fig, ax = plt.subplots(figsize = (7, 4))
+    for name, color, side in (("Upgrade", PRIMARY, -1), ("Downgrade", SECONDARY, 1)):
+        data = cells[np.sign(cells["distance"]).eq(side)]
+        if by == "notch":
+            rate = data[["raw", "fitted"]].mul(data["w"], axis = 0).groupby(data["notch"]).sum()
+            rate = rate.div(data.groupby("notch")["w"].sum(), axis = 0)
+        else:
+            rate = data.groupby("band")[["raw", "fitted"]].sum()
+        ax.plot(rate.index, rate["fitted"] * 100, color = color, linewidth = 2, label = f"{name} fitted")
+        ax.plot(rate.index, rate["raw"] * 100, "o", color = color, markersize = 7, label = f"{name} raw")
+
+    if by == "notch":
+        ax.set_xticks(range(1, notch_cap + 1))
+        ax.set_xlabel("Notch distance")
+        ax.set_title("Average migration rate by notch")
+    else:
+        ax.set_xticks(range(len(raw)), raw.index)
+        ax.set_xlabel("Starting band")
+        ax.set_title(f"Total off-diagonal rate by starting band (up to {notch_cap} notches)")
+    ax.set_ylabel("Migration rate (%)")
+    ax.set_ylim(bottom = 0)
+    ax.legend(frameon = False)
+    _style_axes(fig, [ax])
+    plt.tight_layout()
+
+    return plt.show()
+
+# Draw the two rounds of the functional form
+def _draw_rounds(
+    ax: plt.Axes,
+    x: np.ndarray,
+    raw: np.ndarray,
+    round_1: np.ndarray,
+    round_2: np.ndarray
+) -> None:
+
+    """
+    Draw raw points and the two rounds of the functional form.
+
+    Description:
+        Single-cell segments are drawn as short horizontal marks.
+
+    Args:
+        ax (plt.Axes)           : Axes to draw on.
+        x (np.ndarray)          : Horizontal positions.
+        raw (np.ndarray)        : Raw rates.
+        round_1 (np.ndarray)    : Rates of the separate fits combined.
+        round_2 (np.ndarray)    : Rates after the joint optimisation.
+
+    Returns:
+        None: The axes are changed in place.
+    """
+
+    marker = {"marker": "_", "markersize": 12, "markeredgewidth": 2.5} if len(x) == 1 else {}
+    ax.plot(x, np.multiply(round_1, 100), color = SECONDARY, linewidth = 2, linestyle = "--", label = "Round 1", **marker)
+    ax.plot(x, np.multiply(round_2, 100), color = PRIMARY, linewidth = 2, label = "Round 2", **marker)
+    ax.plot(x, np.multiply(raw, 100), "o", color = GRAY, markersize = 5, label = "Raw TTC")
+
+# Plot functional form by notch and starting band
+def plot_functional_rounds(
+    raw: pd.DataFrame,
+    round_1: pd.DataFrame,
+    round_2: pd.DataFrame,
+    weights: np.ndarray,
+    notch_cap: int
+) -> None:
+
+    """
+    Plot the two rounds of the functional form against the raw matrix.
+
+    Description:
+        Upper panels: observation-weighted average rate by notch. Lower
+        panels: total off-diagonal rate by starting band. Only the cells
+        within the notch cap are used.
+
+    Args:
+        raw (pd.DataFrame)      : Raw TTC matrix (8x8).
+        round_1 (pd.DataFrame)  : Separate fits combined (8x8).
+        round_2 (pd.DataFrame)  : Joint optimisation (8x8).
+        weights (np.ndarray)    : Share of observations by starting band.
+        notch_cap (int)         : Largest notch distance used to fit.
+
+    Returns:
+        Figure: Showing figure from matplotlib.
+    """
+
+    size = len(raw)
+    notches = np.arange(1, notch_cap + 1)
+    fig, axs = plt.subplots(2, 2, figsize = (10, 6.5), sharey = "row")
+    for col, (name, side) in enumerate((("Upgrade", -1), ("Downgrade", 1))):
+        bands = [i for i in range(size) if 0 <= i + side < size]
+        by_notch, by_band = [], []
+        for matrix in (raw, round_1, round_2):
+            values = matrix.to_numpy()
+            by_notch.append([
+                np.average(
+                    np.diagonal(values, offset = side * n),
+                    weights = weights[n:] if side < 0 else weights[:size - n]
+                )
+                for n in notches
+            ])
+            by_band.append([
+                sum(values[i, i + side * n] for n in notches if 0 <= i + side * n < size)
+                for i in bands
+            ])
+        _draw_rounds(axs[0, col], notches, *by_notch)
+        _draw_rounds(axs[1, col], bands, *by_band)
+        axs[0, col].set_title(f"{name}: average rate by notch")
+        axs[1, col].set_title(f"{name}: total rate by starting band")
+        axs[0, col].set_xticks(notches)
+        axs[0, col].set_xlabel("Notch distance")
+        axs[1, col].set_xticks(bands, [raw.index[i] for i in bands])
+        axs[1, col].set_xlabel("Starting band")
+    for ax in axs[:, 0]:
+        ax.set_ylabel("Migration rate (%)")
+    for ax in axs[0]:
+        ax.set_ylim(0, 37)
+    for ax in axs[1]:
+        ax.set_ylim(0, 90)
+    axs[0, 1].legend(frameon = False)
+    _style_axes(fig, axs.ravel())
+    plt.tight_layout()
+
+    return plt.show()
+
+# Plot functional form for each starting band
+def plot_functional_by_band(
+    raw: pd.DataFrame,
+    round_1: pd.DataFrame,
+    round_2: pd.DataFrame
+) -> None:
+
+    """
+    Plot the two rounds of the functional form for each starting band.
+
+    Description:
+        One panel per starting band with every off-diagonal cell. The
+        dotted line marks the diagonal, which is not fitted.
+
+    Args:
+        raw (pd.DataFrame)      : Raw TTC matrix (8x8).
+        round_1 (pd.DataFrame)  : Separate fits combined (8x8).
+        round_2 (pd.DataFrame)  : Joint optimisation (8x8).
+
+    Returns:
+        Figure: Showing figure from matplotlib.
+    """
+
+    size = len(raw)
+    fig, axs = plt.subplots(2, 4, figsize = (13, 6), sharey = True)
+    for i, ax in enumerate(axs.ravel()):
+        for x in (np.arange(i), np.arange(i + 1, size)):
+            if len(x):
+                _draw_rounds(ax, x, *(matrix.to_numpy()[i, x] for matrix in (raw, round_1, round_2)))
+        ax.axvline(i, color = "#c0c0c0", linewidth = 1, linestyle = ":")
+        ax.set_xticks(range(size), raw.columns)
+        ax.set_xlim(-0.4, size - 0.6)
+        ax.set_ylim(0, 48)
+        ax.set_title(f"From {raw.index[i]}")
+    for ax in axs[:, 0]:
+        ax.set_ylabel("Migration rate (%)")
+    for ax in axs[1]:
+        ax.set_xlabel("Band at month 12")
+    handles, labels = axs[0, 0].get_legend_handles_labels()
+    axs[0, 0].legend(handles[:3], labels[:3], frameon = False)
+    _style_axes(fig, axs.ravel())
+    plt.tight_layout()
+
+    return plt.show()
+
+# Plot calibration curve
+def plot_calibration_curve(
+    table: pd.DataFrame
+) -> None:
+
+    """
+    Plot the calibration curve against the adjusted default rate.
+
+    Description:
+        Upper panel: PD curve, test interval and adjusted default rate on
+        a log scale. Lower panel: observations by band as bars.
+
+    Args:
+        table (pd.DataFrame): Table from calibration_shape_test().
+
+    Returns:
+        Figure: Showing figure from matplotlib.
+    """
+
+    fig, (ax, ax_n) = plt.subplots(
+        2, 1, figsize = (7, 4), sharex = True, gridspec_kw = {"height_ratios": [3, 1]}
+    )
+    ax.fill_between(
+        table.index, table["lower"], table["upper"],
+        color = PRIMARY, alpha = 0.15, linewidth = 0, label = "Test interval"
+    )
+    ax.plot(table.index, table["pd"], color = PRIMARY, linewidth = 2, label = "Calibrated PD")
+    ax.plot(table.index, table["dr_adj"], "o", color = SECONDARY, markersize = 6, label = "Adjusted default rate")
+    ax.set_yscale("log")
+    ax.yaxis.set_major_formatter(lambda y, _: f"{y * 100:g}%")
+    ax.set_ylabel("Default rate (log)")
+    ax.set_title("Calibration curve by band")
+    ax.legend(frameon = False)
+    ax_n.bar(table.index, table["n"] / 1000, color = GRAY, width = 0.6)
+    ax_n.set_ylabel("n (000s)")
+    ax_n.set_xlabel("Starting band")
+    _style_axes(fig, [ax, ax_n])
     plt.tight_layout()
 
     return plt.show()

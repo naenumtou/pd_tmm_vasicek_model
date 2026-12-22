@@ -79,7 +79,7 @@ The workflow follows the public repo `naenumtou/pd_emm_cci_model`, notebooks 01�
 
 | File | Written by | Content |
 |---|---|---|
-| R2 `ds-data/processed/tmm_train/` | NB01 | Account-month sample after exclusions, with `band` and `band12` |
+| R2 `ds-data/processed/tmm_matrix_train/` | NB01 | Account-month sample after exclusions, with `band` and `band12` |
 | `data/processed/migration_count.parquet` | NB01 | Monthly counts: `date`, `band`, `band12`, `n` |
 | `data/processed/monthly_odr.parquet` | NB02 | `date`, `n`, `defaults`, `odr` |
 | `data/processed/annual_odr.parquet` | NB02 | `year`, `n`, `defaults`, `odr`, `cf`, `cf_prime` |
@@ -115,7 +115,7 @@ These are LengYi's decisions. Do not change them.
 | L11 | CF′ for the FWL model and PIT | Monthly CF′ standardised with the **sample** mean and std, exactly as `regression_model.py` does for `MODEL_METHOD = "CF"`. The FWL CF′ goes into the PIT formula **directly, with no rescaling**. This is a deliberate model assumption. Do not reconcile this with L10. |
 | L12 | Annual CF′ for PIT | Each projection year uses the **average of the predicted CF′ values within that calendar year**: 12 values for a monthly model, 4 for a quarterly model. Years beyond the prediction window hold the last predicted annual CF′. |
 | L13 | PIT formula | Plus-sign Vasicek on the **conditional** one-year PD: h^PIT = Φ((Φ⁻¹(h^TTC) + √R·CF′)/√(1−R)). Never apply it to unconditional marginal PDs. |
-| L14 | Smoothing | Functional form fitted by weighted SSE with SLSQP. Monotonicity is enforced through constraints during the fit. Never edit cells after the fit. The diagonal is never constrained or edited; it equals 1 minus the sum of the off-diagonal cells. |
+| L14 | Smoothing | Functional form fitted by weighted **absolute difference** with SLSQP. Monotonicity is enforced through constraints during the fit. The diagonal is never fitted; it equals 1 minus the sum of the off-diagonal cells. One constraint applies to it: in the performing 8×8 matrix, before the merge, no cell in a row may exceed the diagonal (ties allowed). After the fit, only the row sides that do not strictly decrease from the diagonal are repaired (step 13). No other cell is edited. |
 | L15 | Notch cap | Default cap is 4 notches, which only limits which cells are used to fit. The final matrix fills every off-diagonal cell up to 7 notches from the fitted function. The cap is confirmed at stop 3. |
 | L16 | MEV standardisation | The mean and std of every variable come from the development period only. They are saved once in `standardized_params.parquet` and reused for every prediction, including periods beyond development. Never recompute them. |
 
@@ -186,10 +186,11 @@ Packages: `pandas`, `numpy`, `scipy`, `duckdb`, `pyarrow`, `matplotlib`, `seabor
 | 1 | `MOB <= 6` | Unseasoned accounts |
 | 2 | `Monthkey > MAX_PERIOD − 12` | Incomplete 12-month performance window |
 | 3 | No next month (first forward value is null) | Nothing to observe |
-| 4 | Already in default at observation (`del == 4`) | Default is absorbing and is not a starting state |
 
-3. **Band-completeness check.** After the exclusions, every remaining row is non-default with `MOB > 6`, so it must have a `score_band`.
-   - `assert` that `score_band` is not null on all remaining rows.
+   Accounts already in default at observation (`del == 4`) are **kept**. They start in `B9` and stay in `B9` (L3). ODR and the calibration sample use only accounts starting in `B1`–`B8` (L6).
+
+3. **Band-completeness check.** After the exclusions, every remaining non-default row has `MOB > 6`, so it must have a `score_band`.
+   - `assert` that `score_band` is not null on all remaining non-default rows.
    - If the assert fails, stop and report the count and examples. Do not fill or drop rows.
 4. **Band state.** Create `band_state` = `score_band`, and set it to `B9` wherever `del == 4`. This is done on the **full** panel before lagging, so that defaults after observation can be seen. Map B1–B9 to integers 0–8.
 5. **Performance state.**
@@ -197,13 +198,13 @@ Packages: `pandas`, `numpy`, `scipy`, `duckdb`, `pyarrow`, `matplotlib`, `seabor
    - Forward-fill short windows across the lag columns, as in the reference `ever_default`.
    - `band12` = 8 if any lag equals 8; otherwise `band12` = lag 12.
 6. **Asserts**
-   - `band` is in 0–7.
+   - `band` is in 0–7 for non-default rows. For rows in default at observation, `band` and `band12` are both 8.
    - `band12` is in 0–8.
    - Spot-check five accounts that default mid-window: `band12` must be 8.
    - Spot-check five accounts that close early: `band12` must equal their last band.
 7. `count_migration(date, band, band12)` gives the monthly counts. Export `migration_count.parquet`.
 8. Show a table of counts by calendar year and the number of months in each year.
-9. Save the training sample to R2 `processed/tmm_train/`.
+9. Save the training sample to R2 `processed/tmm_matrix_train/`.
 
 **Pitfalls**
 
@@ -242,14 +243,14 @@ Formulas are written in markdown with LaTeX.
 9. Fitting data:
    - Off-diagonal cells of the raw TTC matrix with notch distance ≤ `NOTCH_CAP`.
    - Starting-grade weights w_s = share of pooled observations (all years) in starting band s.
-10. Initial fits, done separately for upgrades and downgrades:
+10. Initial fits (round 1), by **absolute difference**, done separately for upgrades and downgrades:
     - Exponential p·e^{q·n} on the observation-weighted average rate by notch n.
     - Quadratic a·s² + b·s + c on the total off-diagonal rate by starting band s.
 11. Combined form, separately for upgrades and downgrades:
     f(s, n) = (a·s² + b·s + c)·e^{q·n}
     - p is absorbed into (a, b, c) for identifiability.
     - Initial (a, b, c) = quadratic fit × p. Initial q = notch fit q.
-12. Objective: minimise Σ w_s·(raw − f)² over the fitting cells, using SLSQP. Constraints (L14), applied to **every** off-diagonal cell up to 7 notches:
+12. Objective: minimise Σ w_s·|raw − f| over the fitting cells, using SLSQP. The absolute differences enter as extra variables d with −d ≤ raw − f ≤ d, so that the problem stays smooth. Constraints (L14), applied to **every** off-diagonal cell up to 7 notches:
 
 | Rule | Constraint |
 |---|---|
@@ -258,19 +259,24 @@ Formulas are written in markdown with LaTeX.
 | Column, upgrade side (below the diagonal) | P(i, j) ≥ P(i+1, j) for i > j |
 | Non-negative | f ≥ 0 |
 | Diagonal non-negative | Σ off-diagonal per row ≤ 1 |
+| Diagonal largest in its row | P(i, i) ≥ P(i, j) for every j ≠ i, where P(i, i) = 1 − Σ off-diagonal |
 
     If SLSQP reports infeasible or not converged: stop, report which constraints bind, and wait. Do not relax anything.
-13. Fill every off-diagonal cell (1–7 notches) from f. Diagonal = 1 − Σ off-diagonal.
+13. Fill every off-diagonal cell (1–7 notches) from f. Diagonal = 1 − Σ off-diagonal. Then `repair_rows`:
+    - Each row has an upgrade side and a downgrade side, both starting at the diagonal. A side that strictly decreases from the diagonal is not changed.
+    - In a failing side, keep the total of the diagonal and the side, and share it again in proportion to e^{q·n}, with n = 0 at the diagonal and q from the fitted function of that direction. The row still sums to 100%.
+    - Show the matrix before and after the repair. If any rule still fails after the repair: stop and report.
 14. `check_monotonicity(matrix)` returns a pass/fail table:
-    - Row rule: off-diagonal cells decrease away from the diagonal.
-    - Column rule: as in the table above.
+    - Row rule: every row strictly decreases away from the diagonal, starting at the diagonal.
+    - Column rule: every column strictly decreases away from the diagonal, starting at the diagonal.
+    - The row and column rules are checked on the performing 8×8 matrix **before** the merge, because the default column comes from a separate process.
     - Default column (after the merge): increasing from top to bottom.
-    - `assert` that every check passes.
-15. Plots: raw TTC vs TMM heatmaps; fitted vs raw curves by notch and by starting band; absolute-difference heatmap (cells > 10 pp flagged in a table for LengYi to review; no automatic overlay).
+    - `assert` that every check passes after the repair.
+15. Plots: raw TTC vs TMM heatmaps; fitted vs raw curves by notch and by starting band; absolute-difference heatmap (cells > 10 pp flagged in a table for LengYi to review; no automatic overlay); initial fit (round 1) and joint fit (round 2) vs raw, by notch, by starting band and for each starting band; heatmaps before and after the default column.
 
 **D. Default-column calibration**
 
-Calibration sample: the NB01 training sample, pooling all months. The default flag is `band12 == 8`.
+Calibration sample: the NB01 training sample, only accounts starting in `B1`–`B8`, pooling all months. The default flag is `band12 == 8`.
 
 16. Inputs:
     - AP = CT (L9).
