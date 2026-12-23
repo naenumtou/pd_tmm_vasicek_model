@@ -85,11 +85,11 @@ Row-level data is not stored in this repository. It is kept in the Cloudflare R2
 Notebooks 02 and 03 run from the small aggregated files in `data/` and `model/`.
 
 ## Project Details
-### 1. PD Model
+### 1. Unbias Model
 #### 1.1 Theoretical Migration Matrix (TTC)
 <p align="center"><img width="1248" height="832" alt="Steps of the theoretical migration matrix" src="images/ttc_overview.png" /></p>
 
-##### 1.1.1 Input Data
+#### 1.2 Input Data
 **States:** Score bands `B1` (best) to `B8` (worst) are the performing states and `B9` is default. Default means 90+ days past due at observation or at any month within the next 12 months. Otherwise the outcome is the band at month 12, or the last observed band for accounts that end early.
 
 ```
@@ -100,7 +100,7 @@ No next month                :   6,051 excluded
 Final sample                 : 447,335 (July 2014 to February 2019)
 ```
 
-##### 1.1.2 Cycle Factor
+#### 1.3 Cycle Factor
 **Central Tendency (CT):** The simple average of the annual observed default rates (ODR). The asset correlation $R$ follows the Basel corporate formula at CT, and each annual ODR gives a standardised cycle factor. A higher value means a worse year.
 
 ```math
@@ -115,7 +115,7 @@ CF_t = \Phi^{-1}(ODR_t), \qquad CF'_t = \frac{CF_t - \mu}{\sigma}, \qquad \mu = 
 
 </div>
 
-##### 1.1.3 Reverse Vasicek
+#### 1.4 Reverse Vasicek
 **Cycle Removal:** For each annual performing matrix, the probability of ending in band $j$ or worse is moved back to its TTC level. The raw TTC matrix is the simple average of the adjusted annual matrices.
 
 ```math
@@ -124,7 +124,7 @@ RD^{TTC}_t = \Phi\left(\Phi^{-1}(RD_t)\sqrt{1-R} - \sqrt{R}\,CF'_t\right)
 
 <p align="center"><img width="690" height="390" alt="Raw TTC migration matrix by score band" src="images/raw_ttc_matrix.png" /></p>
 
-##### 1.1.4 Smoothing
+#### 1.5 Smoothing
 **Functional Form:** Upgrades and downgrades are fitted separately by starting band $s$ and notch distance $n$, minimising the weighted absolute difference under monotonicity constraints. The diagonal is 1 minus the sum of the other cells.
 
 ```math
@@ -133,7 +133,7 @@ f(s, n) = (a s^2 + b s + c)\,e^{q n}
 
 Row sides that do not strictly decrease from the diagonal are then shared again with the fitted decay. This applied to the upgrade side of `B2`, `B3` and `B8`.
 
-##### 1.1.5 Default Column Calibration
+#### 1.6 Default Column Calibration
 **Calibration Curve:** The band PD is a logistic function of the band log-odds $s_i$. The two parameters are solved so that the portfolio PD equals CT and the implied accuracy ratio equals the observed one (79.67%).
 
 ```math
@@ -161,7 +161,7 @@ PD_i = \frac{1}{1 + e^{-(a + b\,s_i)}}
 
 <p align="center"><img width="690" height="390" alt="Final 9x9 theoretical migration matrix" src="images/tmm_matrix.png" /></p>
 
-#### 1.2 Forward-looking Model
+### 2 Forward-looking Model
 <p align="center"><img width="1248" height="832" alt="Steps of the forward-looking cycle factor model" src="images/fwl_overview.png" /></p>
 
 **Cycle Factor Regression:** The monthly ODR is converted to a cycle factor, standardised with its sample mean and standard deviation, and regressed on transformed and lagged MEVs. Candidates must pass significance, multicollinearity, normality, stationarity, backtest and expected sign checks.
@@ -193,7 +193,7 @@ Selected model             : MODEL_1308 (Adjusted R-Square 95.41%)
 
 <p align="center"><img width="690" height="390" alt="Annual cycle factor path" src="images/cf_path.png" /></p>
 
-#### 1.3 Lifetime Model
+### 3 Lifetime Model
 <p align="center"><img width="1248" height="832" alt="Steps from the TTC matrix to the PIT lifetime PD" src="images/lifetime_overview.png" /></p>
 
 **TTC Term Structure:** Cumulative PD is the default column of the matrix power $M^t$. The conditional PD $h_t$ is the PD in year $t$ given survival to its start.
@@ -206,7 +206,7 @@ h^{PIT}_t = \Phi\left(\frac{\Phi^{-1}(h_t) + \sqrt{R}\,CF'_t}{\sqrt{1-R}}\right)
 
 <p align="center"><img width="698" height="397" alt="Cumulative TTC and PIT lifetime PD by band" src="images/lifetime_pd.png" /></p>
 
-### 2. Locked Assumptions
+### 4. Locked Assumptions
 - Default is 90+ days past due. Score bands describe migration only.
 - There is no Special Mention or early-settlement state.
 - Every calendar year has equal weight, including years with fewer than 12 months.
@@ -214,7 +214,7 @@ h^{PIT}_t = \Phi\left(\frac{\Phi^{-1}(h_t) + \sqrt{R}\,CF'_t}{\sqrt{1-R}}\right)
 - Cyclicality $\gamma = 1$, so the anchor point equals CT.
 - The FWL cycle factor enters the PIT formula directly, with no rescaling.
 
-### 3. Limitations
+### 5. Limitations
 - **Backtest:** The lifetime PD has not been backtested.
 - **Standardisation:** The PIT cycle factor uses sample standardisation while $R$, $\mu$ and $\sigma$ are theoretical. A cycle factor of 0 therefore gives a PIT PD below the TTC PD for PDs under 50%.
 - **Cyclicality:** $\gamma = 1$ is assumed, not estimated.
