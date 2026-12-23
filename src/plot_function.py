@@ -110,15 +110,13 @@ def plot_dep_var(
     
     fig, ax = plt.subplots(figsize = (10, 6))
     fig.suptitle("Historical dependence variable")
-    colorY = '#ffd500' #Set color theme --> Yellow
-    colorG = '#808080' #Set color theme --> Gray
 
-    ax.plot(y_target, color = colorY, linewidth = 2, label = target_label)
+    ax.plot(y_target, color = PRIMARY, linewidth = 2, label = target_label)
     ax.set_yticklabels([f"{y:.4f}" for y in ax.get_yticks()])
 
     if target_label != "CCI":
         ax_r = ax.twinx()
-        ax_r.plot(y, color = colorG, linestyle = "--", linewidth = 2, label = "ODR")
+        ax_r.plot(y, color = GRAY, linestyle = "--", linewidth = 2, label = "ODR")
         ax_r.set_yticklabels([f"{y * 100:.2f}%" for y in ax_r.get_yticks()])
         lines, labels = ax.get_legend_handles_labels()
         lines_r, labels_r = ax_r.get_legend_handles_labels()
@@ -309,17 +307,15 @@ def plot_backtest(
     # Plot    
     fig, ax = plt.subplots(figsize = (10, 6))
     fig.suptitle(f"Back-testing: {model_name}")
-    colorY = '#ffd500' #Set color theme --> Yellow
-    colorG = '#808080' #Set color theme --> Gray
 
-    ax.plot(y_true.index, y_true, color = colorY, linewidth = 2, label = "Actual")
-    ax.plot(y_true.index, y_pred, color = colorG, linewidth = 2, label = "Predicted")
+    ax.plot(y_true.index, y_true, color = GRAY, linewidth = 2, label = "Actual")
+    ax.plot(y_true.index, y_pred, color = PRIMARY, linewidth = 2, label = "Predicted")
     ax.plot(
-        y_true.index, upper, color = colorG,linestyle = "--",
+        y_true.index, upper, color = PRIMARY, linestyle = "--",
         linewidth = 1, alpha = 0.6, label = "+2S.D."
     )
     ax.plot(
-        y_true.index, lower, color = colorG, linestyle = "--",
+        y_true.index, lower, color = PRIMARY, linestyle = "--",
         linewidth = 1, alpha = 0.6, label = "-2S.D."
     )
     ax.plot([], [], ' ', label = f"Adj. R-Square: {model.rsquared_adj * 100:.2f}%")
@@ -414,7 +410,8 @@ def plot_matrix_heatmap(
     Plot a migration matrix as a heatmap.
 
     Description:
-        Purple sequential colours, with each cell labelled in percent.
+        Colours run from green (0%) to red (Upper limit of the scale), with
+        each cell labelled in percent.
 
     Args:
         matrix (pd.DataFrame)   : Matrix of probabilities or absolute differences.
@@ -427,7 +424,7 @@ def plot_matrix_heatmap(
 
     fig, ax = plt.subplots(figsize = (7, 4))
     sns.heatmap(
-        matrix * 100, annot = True, fmt = ".1f", cmap = "Purples", cbar = False,
+        matrix * 100, annot = True, fmt = ".1f", cmap = "RdYlGn_r", cbar = False,
         vmin = 0, vmax = None if vmax is None else vmax * 100,
         linewidths = 1, annot_kws = {"fontsize": 8}, ax = ax
     )
@@ -686,5 +683,83 @@ def plot_calibration_curve(
     ax_n.set_xlabel("Starting band")
     _style_axes(fig, [ax, ax_n])
     plt.tight_layout()
+
+    return plt.show()
+
+# Plot annual cycle factor path
+def plot_cf_path(
+    path: pd.DataFrame
+) -> None:
+
+    """
+    Plot the annual cycle factor path.
+
+    Description:
+        Filled markers are predicted years and hollow markers are years
+        that hold the last predicted value.
+
+    Args:
+        path (pd.DataFrame): Table from build_annual_path().
+
+    Returns:
+        Figure: Showing figure from matplotlib.
+    """
+
+    fig, ax = plt.subplots(figsize = (7, 4))
+    ax.axhline(0, color = GRAY, linestyle = "--", linewidth = 1)
+    ax.plot(path["calendar_year"], path["cf_prime"], color = PRIMARY, linewidth = 2)
+    for held, face, label in ((False, PRIMARY, "Predicted"), (True, "white", "Held at last value")):
+        part = path[path["held"].eq(held)]
+        ax.plot(
+            part["calendar_year"], part["cf_prime"], "o", color = PRIMARY,
+            markerfacecolor = face, markersize = 6, label = label
+        )
+    ax.set_xticks(path["calendar_year"])
+    ax.set_xlabel("Calendar year")
+    ax.set_ylabel("CF'")
+    ax.set_title("Annual cycle factor path")
+    ax.legend(frameon = False)
+    _style_axes(fig, [ax])
+    plt.tight_layout()
+
+    return plt.show()
+
+# Plot PD by band
+def plot_pd_by_band(
+    data: dict,
+    title: str
+) -> None:
+
+    """
+    Plot PD term structures by band.
+
+    Description:
+        One panel per entry with a shared scale. Darker lines are worse
+        bands.
+
+    Args:
+        data (dict) : Panel title to PD table (Band by year).
+        title (str) : Chart title.
+
+    Returns:
+        Figure: Showing figure from matplotlib.
+    """
+
+    fig, axs = plt.subplots(1, len(data), figsize = (7, 4), sharey = True, squeeze = False)
+    for ax, (name, table) in zip(axs[0], data.items()):
+        colors = plt.get_cmap("Purples")(np.linspace(0.35, 1, len(table)))
+        for color, (band, row) in zip(colors, table.iterrows()):
+            ax.plot(row.index, row, color = color, linewidth = 2, label = band)
+        ax.set_xlabel("Year")
+        ax.set_xticks(table.columns)
+        if len(data) > 1:
+            ax.set_title(name)
+    axs[0][0].yaxis.set_major_formatter(lambda y, _: f"{y * 100:g}%")
+    axs[0][0].set_ylabel("PD")
+    _style_axes(fig, axs[0])
+    fig.suptitle(title)
+    handles, labels = axs[0][0].get_legend_handles_labels()
+    fig.legend(handles[::-1], labels[::-1], frameon = False, loc = "center right")
+    plt.tight_layout(rect = (0, 0, 0.9, 1))
 
     return plt.show()
