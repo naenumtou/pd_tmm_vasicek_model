@@ -10,6 +10,8 @@
 
 This repository builds a **lifetime Probability of Default (PD) term structure from score-band migration matrices** for IFRS 9 Expected Credit Loss (ECL). Annual matrices are adjusted to Through-the-Cycle (TTC) with the Vasicek formula in reverse, smoothed into a **Theoretical Migration Matrix (TMM)**, calibrated to a long-run anchor point, and converted to Point-in-Time (PIT) with a macroeconomic model of the cycle factor.
 
+<p align="center"><img width="1248" height="832" alt="Overview of the lifetime PD framework via theoretical migration matrix" src="images/overview.png" /></p>
+
 ## Overview
 The implementation emphasises:
 - Removing the credit cycle from each annual matrix before averaging
@@ -17,15 +19,6 @@ The implementation emphasises:
 - A default column calibrated separately to the central tendency and the observed accuracy ratio
 - PIT calibration on the conditional PD, for any cycle factor path
 - Key checks written as `assert` statements in the notebooks
-
-```mermaid
-flowchart LR
-    A[Behaviour score panel] --> B[01 Data preparation]
-    B --> C[02 Theoretical migration matrix]
-    C --> D[03 PIT model]
-    E[MEV data] --> D
-    D --> F[Lifetime PD: TTC and PIT]
-```
 
 ## Project Structure
 ```
@@ -46,7 +39,7 @@ pd_tmm_vasicek_model/
 │       ├── mev_transformed.parquet
 │       ├── mev_sign_transformed.parquet
 │       └── lifetime_pd.parquet                 #TTC and PIT term structures
-├── images/                                     #Figures exported from notebooks
+├── images/                                     #Infographics and figures exported from notebooks
 ├── model/
 │   ├── tmm_params.pkl                          #CT, asset correlation, smoothing and calibration parameters
 │   ├── standardized_params.parquet             #Development-period mean and std of the MEVs and CF
@@ -94,6 +87,8 @@ Notebooks 02 and 03 run from the small aggregated files in `data/` and `model/`.
 ## Project Details
 ### 1. PD Model
 #### 1.1 Theoretical Migration Matrix (TTC)
+<p align="center"><img width="1248" height="832" alt="Steps of the theoretical migration matrix" src="images/ttc_overview.png" /></p>
+
 ##### 1.1.1 Input Data
 **States:** Score bands `B1` (best) to `B8` (worst) are the performing states and `B9` is default. Default means 90+ days past due at observation or at any month within the next 12 months. Otherwise the outcome is the band at month 12, or the last observed band for accounts that end early.
 
@@ -167,6 +162,8 @@ PD_i = \frac{1}{1 + e^{-(a + b\,s_i)}}
 <p align="center"><img width="690" height="390" alt="Final 9x9 theoretical migration matrix" src="images/tmm_matrix.png" /></p>
 
 #### 1.2 Forward-looking Model
+<p align="center"><img width="1248" height="832" alt="Steps of the forward-looking cycle factor model" src="images/fwl_overview.png" /></p>
+
 **Cycle Factor Regression:** The monthly ODR is converted to a cycle factor, standardised with its sample mean and standard deviation, and regressed on transformed and lagged MEVs. Candidates must pass significance, multicollinearity, normality, stationarity, backtest and expected sign checks.
 
 ```
@@ -197,6 +194,8 @@ Selected model             : MODEL_1308 (Adjusted R-Square 95.41%)
 <p align="center"><img width="690" height="390" alt="Annual cycle factor path" src="images/cf_path.png" /></p>
 
 #### 1.3 Lifetime Model
+<p align="center"><img width="1248" height="832" alt="Steps from the TTC matrix to the PIT lifetime PD" src="images/lifetime_overview.png" /></p>
+
 **TTC Term Structure:** Cumulative PD is the default column of the matrix power $M^t$. The conditional PD $h_t$ is the PD in year $t$ given survival to its start.
 
 **PIT Term Structure:** The Vasicek formula is applied to the conditional PD.
